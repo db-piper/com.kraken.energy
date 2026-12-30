@@ -229,11 +229,25 @@ function getPrices(atTimeMillis, tariff, timeZone) {
   let prices = undefined;
 
   if (tariff && tariff.unitRates && tariff.unitRates.length > 0) {
+    // An open rate lasts only until the next distinct start. Kraken can
+    // return rates out of order; keep the first match for duplicate starts.
+    let latestStart = -Infinity;
+    let nextStart = Infinity;
+    let nextSlotStart = null;
+    for (const rate of tariff.unitRates) {
+      const start = Date.parse(rate.validFrom);
+      if (start <= atTimeMillis) {
+        latestStart = Math.max(latestStart, start);
+      } else if (start < nextStart) {
+        nextStart = start;
+        nextSlotStart = rate.validFrom;
+      }
+    }
+
     const selectedRate = tariff.unitRates.find(rate => {
       const start = Date.parse(rate.validFrom);
-      //const end = Date.parse(rate.validTo);
-      const end = rate.validTo ? Date.parse(rate.validTo) : Infinity;
-      return start <= atTimeMillis && end > atTimeMillis;
+      if (!rate.validTo) return start === latestStart;
+      return start <= atTimeMillis && atTimeMillis < Date.parse(rate.validTo);
     });
 
     if (selectedRate) {
@@ -266,7 +280,7 @@ function getPrices(atTimeMillis, tariff, timeZone) {
         unitRate: selectedRate.value,
         preVatStandingCharge: tariff.preVatStandingCharge,
         standingCharge: tariff.standingCharge,
-        nextSlotStart: `${selectedRate.validTo}`,
+        nextSlotStart: selectedRate.validTo || nextSlotStart,
         thisSlotStart: `${selectedRate.validFrom}`,
         quartile: computeQuartile(minPrice, maxPrice, selectedRate.value),
         isHalfHourly: true
@@ -512,11 +526,10 @@ module.exports = class dataExtractor {
     if (!tariffDefinition) return { present: false };
 
     const pricesNow = getPrices(atTimeMillis, tariffDefinition, timeZone);
-    
-    // Use a clean local variable for calculations
-    const slotEndStr = `${pricesNow.nextSlotStart || ''}`;
-    const slotEndMs = Date.parse(slotEndStr);
-    const pricesNext = getPrices(slotEndMs, tariffDefinition, timeZone);
+    if (!pricesNow) return { present: false };
+
+    const slotEnd = pricesNow.nextSlotStart;
+    const pricesNext = slotEnd ? getPrices(Date.parse(slotEnd), tariffDefinition, timeZone) : null;
 
     return {
       present: true,
@@ -536,12 +549,12 @@ module.exports = class dataExtractor {
       maximumPriceToday: maximumTariffPrice(atTimeMillis, tariffDefinition, timeZone),
       slotStart: `${pricesNow.thisSlotStart}`,
       slotStartShort: dayjs(pricesNow.thisSlotStart).tz(timeZone).format('DD/MM HH:mm'),
-      slotEnd: slotEndStr,
-      slotEndShort: dayjs(slotEndMs).tz(timeZone).format('DD/MM HH:mm'),
+      slotEnd,
+      slotEndShort: slotEnd ? dayjs(slotEnd).tz(timeZone).format('DD/MM HH:mm') : null,
       slotQuartile: pricesNow.quartile,
       nextUnitPrice: pricesNext?.unitRate ?? null,
-      nextSlotEnd: pricesNext ? `${pricesNext.nextSlotStart}` : null,
-      nextSlotEndShort: pricesNext ? dayjs(pricesNext.nextSlotStart).tz(timeZone).format('DD/MM HH:mm') : null,
+      nextSlotEnd: pricesNext?.nextSlotStart ?? null,
+      nextSlotEndShort: pricesNext?.nextSlotStart ? dayjs(pricesNext.nextSlotStart).tz(timeZone).format('DD/MM HH:mm') : null,
       nextSlotQuartile: pricesNext?.quartile ?? null
     };
   }
