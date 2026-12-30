@@ -179,6 +179,7 @@ module.exports = class productTariff extends krakenDevice {
     const isDispatchable = deviceStates.length > 0 && !this.isExport;
     const direction = this.isExport;
     const tariff = direction ? exportTariff : importTariff;
+    if (!tariff?.present) return updates;
     const propertyName = direction ? "export" : "consumption";
     const minPrice = tariff.minimumPriceToday;
     const maxPrice = tariff.maximumPriceToday;
@@ -186,14 +187,15 @@ module.exports = class productTariff extends krakenDevice {
     const tariffSlotQuartile = tariff.slotQuartile;
 
     const priorPricePaid = this.readCapabilityValue(this._capIds.UNIT_PRICE_PAID);
-    const recordedSlotEnd = this.readCapabilityValue(this._capIds.SLOT_END_DATETIME);
     const recordedSlotStart = this.readCapabilityValue(this._capIds.SLOT_START_DATETIME);
     const priorDispatchedMinutes = this.readCapabilityValue(this._capIds.TOTAL_DISPATCHED_MINUTES);
 
-    const firstTime = recordedSlotEnd === null;
+    // An open rate can have a start but no end for many readings.
+    const firstTime = recordedSlotStart === null;
     const slotEnergy = firstTime ? 0 : (1000 * this.readCapabilityValue(this._capIds.SLOT_ENERGY_CONSUMPTION));						//Wh
     const slotValueTaxed = firstTime ? 0 : this.readCapabilityValue(this._capIds.SLOT_ENERGY_VALUE);											//£
-    const slotChange = firstTime || (direction ? periodChanges.tariffSlotExport : periodChanges.tariffSlotImport);
+    const slotChange = firstTime || Date.parse(recordedSlotStart) !== Date.parse(tariff.slotStart)
+      || (direction ? periodChanges.tariffSlotExport : periodChanges.tariffSlotImport);
 
     const newEnergyReading = +liveMeterReading[propertyName];																															//Wh as integer
     const slotDuration = firstTime ? 0 : ((atTimeMillis - Date.parse(recordedSlotStart)) / (60 * 60 * 1000));							//Decimal hours
@@ -235,7 +237,7 @@ module.exports = class productTariff extends krakenDevice {
     this.updateCapability(this._capIds.SLOT_END_TIME, tariff.slotEndShort);
     this.updateCapability(this._capIds.SLOT_END_DATETIME, tariff.slotEnd);
     this.updateCapability(this._capIds.NEXT_DAY_PRICES_INDICATOR, tariff.hasTomorrowsPrices);
-    this.updateCapability(this._capIds.NEXT_UNIT_PRICE, .01 * tariff.nextUnitPrice);
+    this.updateCapability(this._capIds.NEXT_UNIT_PRICE, tariff.nextUnitPrice == null ? null : .01 * tariff.nextUnitPrice);
     this.updateCapability(this._capIds.NEXT_SLOT_QUARTILE, tariff.nextSlotQuartile);
     this.updateCapability(this._capIds.NEXT_SLOT_END_TIME, tariff.nextSlotEndShort);
     this.updateCapability(this._capIds.UNIT_PRICE_TARIFF, .01 * tariff.unitRate);
